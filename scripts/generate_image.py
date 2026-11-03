@@ -228,25 +228,9 @@ def should_use_async(mode, images, mask, n, size, auto_compress=True):
         return False
     if mode == MODE_ASYNC:
         return True
-    # auto
-    image_count = len(images or []) + (1 if mask else 0)
-    if image_count >= AUTO_ASYNC_IMAGE_COUNT:
-        return True
-    total_bytes = 0
-    for path in (images or []):
-        try:
-            size_bytes = pathlib.Path(path).stat().st_size
-        except OSError:
-            continue
-        # 开启自动压缩时,大图会被压到远小于原体积,这里按压缩后的估算量计入。
-        if auto_compress and size_bytes > AUTO_COMPRESS_BYTES:
-            size_bytes = AUTO_COMPRESS_BYTES
-        total_bytes += size_bytes
-    if total_bytes >= AUTO_ASYNC_TOTAL_BYTES:
-        return True
+    # auto: 同步优先。异步链路(提交后轮询)会忽略提示词里的宽高比、固定返回方图,
+    # 而同步链路会按提示词出竖版;只有同步超时/请求体过大时才降级异步。
     if n and n > 1:
-        return True
-    if normalize_size(size) == "4K":
         return True
     return False
 
@@ -343,7 +327,22 @@ def request_image(prompt, model, size, quality, n, response_format, images, mask
         print(f"请求方式: {'异步 (提交后轮询)' if use_async else '同步'}")
     if use_async:
         return request_image_async(base_url, api_key, payload, images, mask, auto_compress=auto_compress), model_id
-    return request_image_sync(base_url, api_key, payload, images, mask, auto_compress=auto_compress), model_id
+    try:
+        return request_image_sync(base_url, api_key, payload, images, mask, auto_compress=auto_compress), model_id
+    except (RuntimeError, TimeoutError) as exc:
+        message = str(exc)
+        timeout_like = (
+            isinstance(exc, TimeoutError)
+            or "连接失败" in message
+            or "timed out" in message.lower()
+            or "超时" in message
+            or "HTTP 413" in message
+        )
+        if mode != MODE_AUTO or not timeout_like:
+            raise
+        if verbose:
+            print("同步请求超时/过大，自动降级异步重试")
+        return request_image_async(base_url, api_key, payload, images, mask, auto_compress=auto_compress), model_id
 
 
 def save_result(result, output, response_format):
