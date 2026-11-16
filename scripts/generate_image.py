@@ -27,14 +27,13 @@ import uuid
 
 DEFAULT_BASE_URL = "https://api.thetaio.tech/v1"
 DEFAULT_MODEL = "gpt-image-2"
-DEFAULT_SIZE = "2K"
+DEFAULT_SIZE = "2048x2048"
 NO_API_KEY_MARKER = "[NO_API_KEY]"
-SUPPORTED_SIZES = ("1K", "2K", "4K")
 DEFAULT_TIMEOUT_SECONDS = 180
 MODE_SYNC = "sync"
 MODE_ASYNC = "async"
 MODE_AUTO = "auto"
-DEFAULT_MODE = MODE_AUTO
+DEFAULT_MODE = MODE_SYNC
 SUPPORTED_MODES = (MODE_AUTO, MODE_SYNC, MODE_ASYNC)
 # 单次请求最多携带的参考图数量（含 mask 之外的输入图）。超过则直接报错。
 #
@@ -42,16 +41,18 @@ SUPPORTED_MODES = (MODE_AUTO, MODE_SYNC, MODE_ASYNC)
 # 参考图就已经很多了；超过太多既拖慢出图（张数越多耗时越长），也更容易触发
 # 上游风控。除非确有必要，不要贴着 15 张用。
 MAX_REFERENCE_IMAGES = 15
-# auto 模式下判定为“重请求”的阈值: 多个参考图 / 总字节数偏大 / 多张输出 / 4K。
-AUTO_ASYNC_IMAGE_COUNT = 2
-AUTO_ASYNC_TOTAL_BYTES = 4 * 1024 * 1024
 ASYNC_POLL_INTERVAL_SECONDS = 4
 ASYNC_MAX_WAIT_SECONDS = 900
-# 上传前自动压缩参考图: 单张超过该字节数就压缩,避免超大参考图把网关内存打爆。
-# 网关侧会把整个请求体放大到内存里处理, 单请求体积过大会在并发时 OOM。
-AUTO_COMPRESS_BYTES = 4 * 1024 * 1024
-# 自动压缩时的 JPEG 质量(只去 alpha、不缩分辨率,画质几乎无损)。
+# 上传前自动压缩参考图: 单张超过该字节数就压缩; 压完仍超 bundle 阈值时剩余的全部压缩。
+# 网关会把整个请求体读进内存并放大数倍, 单请求体积过大会在并发时 OOM,
+# 反过来拖慢所有请求, 所以请求体要尽量小。
+AUTO_COMPRESS_BYTES = 2 * 1024 * 1024
+AUTO_COMPRESS_BUNDLE_BYTES = 3 * 1024 * 1024
+# JPEG 质量(保留原分辨率, 只去 alpha)。
 AUTO_COMPRESS_QUALITY = 90
+# 压缩格式: auto = 在无损 WebP 与 JPEG 之间按实际字节数取小者; 也可强制 webp / jpeg。
+COMPRESS_FORMAT_AUTO = "auto"
+COMPRESS_FORMATS = ("auto", "webp", "jpeg")
 CONFIG_CANDIDATES = ("config.local", "config")
 ENV_BASE_URL_KEYS = ("THETAIO_BASE_URL", "IMAGE_BASE_URL")
 ENV_API_KEY_KEYS = ("THETAIO_API_KEY", "IMAGE_API_KEY", "OPENAI_API_KEY")
@@ -115,12 +116,18 @@ def load_runtime_config(config_path: str | None = None) -> tuple[str, str, str]:
 
 
 def normalize_size(size: str) -> str:
-    """把 1k/2k/4k 归一化为 1K/2K/4K,其余值原样透传给网关。"""
-    cleaned = size.strip()
-    upper = cleaned.upper()
-    if upper in SUPPORTED_SIZES:
-        return upper
-    return cleaned
+    """把尺寸归一化成网关要求的像素形式 `<宽>x<高>`。
+
+    网关只接受像素尺寸, 传 `1K`/`2K`/`4K` 会直接 400(`图片尺寸无效`)。
+    画幅比例也由宽高决定, 例如竖版 3:4 传 1536x2048。
+    """
+    cleaned = size.strip().lower().replace(" ", "")
+    width, separator, height = cleaned.partition("x")
+    if separator and width.isdigit() and height.isdigit():
+        return f"{int(width)}x{int(height)}"
+    raise RuntimeError(
+        f"尺寸格式不对: {size!r}; 网关只接受像素尺寸, 例如 2048x2048(方图)、1536x2048(3:4 竖版)、1536x1024(3:2 横版)"
+    )
 
 
 def _load_pillow():
@@ -132,11 +139,17 @@ def _load_pillow():
     return Image, ImageOps
 
 
-def _compress_image_bytes(raw: bytes, filename: str, mime_type: str) -> tuple[bytes, str, str] | None:
-    """把参考图去 alpha 后转 JPEG(保留原分辨率),返回 (bytes, filename, mime_type)。
+def _mime_for_path(path: pathlib.Path) -> str:
+    return {
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+        ".bmp": "image/bmp",
+    }.get(path.suffix.lower(), "image/jpeg")
 
-    失败(没有 Pillow、解码失败等)时返回 None,由调用方回退为原图。
-    """
+
+def _encode_image(raw: bytes, image_format: str) -> bytes | None:
+    """按目标格式重编码(保留原分辨率),失败时返回 None。"""
     pillow = _load_pillow()
     if pillow is None:
         return None
@@ -144,45 +157,98 @@ def _compress_image_bytes(raw: bytes, filename: str, mime_type: str) -> tuple[by
     try:
         with image_module.open(io.BytesIO(raw)) as image:
             prepared = image_ops.exif_transpose(image)
-            if prepared.mode in {"RGBA", "LA"} or (prepared.mode == "P" and "transparency" in prepared.info):
-                background = image_module.new("RGB", prepared.size, (255, 255, 255))
-                background.paste(prepared.convert("RGBA"), mask=prepared.getchannel("A"))
-                prepared = background
-            else:
-                prepared = prepared.convert("RGB")
+            has_alpha = prepared.mode in {"RGBA", "LA"} or (
+                prepared.mode == "P" and "transparency" in prepared.info
+            )
+            if image_format == "jpeg":
+                if has_alpha:
+                    background = image_module.new("RGB", prepared.size, (255, 255, 255))
+                    background.paste(prepared.convert("RGBA"), mask=prepared.getchannel("A"))
+                    prepared = background
+                else:
+                    prepared = prepared.convert("RGB")
+                buffer = io.BytesIO()
+                prepared.save(buffer, "JPEG", quality=AUTO_COMPRESS_QUALITY, optimize=True, subsampling=0)
+                return buffer.getvalue()
+            # 无损 WebP: 不降分辨率、不丢像素。截图 / 文字 / 线稿这类参考图通常比 JPEG
+            # 更小, 也不会像 JPEG 那样在文字边缘糊掉。
+            prepared = prepared.convert("RGBA" if has_alpha else "RGB")
             buffer = io.BytesIO()
-            prepared.save(buffer, "JPEG", quality=AUTO_COMPRESS_QUALITY, optimize=True, subsampling=0)
+            prepared.save(buffer, "WEBP", lossless=True, quality=100, method=4)
+            return buffer.getvalue()
     except Exception:  # noqa: BLE001 - 压缩失败不应阻断生图,回退原图
         return None
-    stem = pathlib.Path(filename).stem or "image"
-    return buffer.getvalue(), f"{stem}.jpg", "image/jpeg"
 
 
-def _read_reference_image(path, auto_compress=True) -> tuple[bytes, str, str]:
-    """读取一张参考图; 超过阈值就压缩后再上传,避免单请求体积过大。
+def _pick_smallest(raw: bytes, path: pathlib.Path, compress_format: str):
+    """保留原分辨率,在候选格式里取体积最小者;压不小或编码失败时返回原图。"""
+    formats = ("webp", "jpeg") if compress_format == COMPRESS_FORMAT_AUTO else (compress_format,)
+    best = None
+    for image_format in formats:
+        data = _encode_image(raw, image_format)
+        if data is None:
+            continue
+        if best is None or len(data) < len(best[0]):
+            suffix, mime = (".jpg", "image/jpeg") if image_format == "jpeg" else (".webp", "image/webp")
+            best = (data, f"{path.stem}{suffix}", mime, image_format)
+    if best is None or len(best[0]) >= len(raw):
+        return raw, path.name, _mime_for_path(path), "原格式"
+    return best
 
-    返回 (bytes, filename, mime_type)。压缩失败时按原图返回。
-    """
+
+def _mb(byte_count: int) -> str:
+    return f"{byte_count / 1048576:.1f}MB"
+
+
+def _read_upload_part(field: str, path) -> dict:
     file_path = pathlib.Path(path)
     if not file_path.is_file():
         raise RuntimeError(f"文件不存在: {file_path}")
-    raw = file_path.read_bytes()
-    original_mime = "image/png" if file_path.suffix.lower() == ".png" else "image/jpeg"
-    if not auto_compress or len(raw) <= AUTO_COMPRESS_BYTES:
-        return raw, file_path.name, original_mime
-
-    compressed = _compress_image_bytes(raw, file_path.name, original_mime)
-    if compressed is None:
-        return raw, file_path.name, original_mime
-    data, filename, mime_type = compressed
-    print(
-        f"  [压缩] {file_path.name} {len(raw) / 1048576:.1f}MB -> "
-        f"{len(data) / 1048576:.1f}MB (JPEG q{AUTO_COMPRESS_QUALITY})"
-    )
-    return data, filename, mime_type
+    return {
+        "field": field,
+        "path": file_path,
+        "data": file_path.read_bytes(),
+        "filename": file_path.name,
+        "mime": _mime_for_path(file_path),
+        "compressed": False,
+    }
 
 
-def build_multipart_body(payload, images, mask, auto_compress=True):
+def _compress_part(part: dict, compress_format: str) -> None:
+    """就地压缩一个上传部件; 压不小就保留原图。蒙版由调用方排除。"""
+    original = len(part["data"])
+    data, filename, mime, used = _pick_smallest(part["data"], part["path"], compress_format)
+    part["compressed"] = True
+    if data is part["data"]:
+        print(f"  [压缩] {part['path'].name} 重编码未变小 ({_mb(original)}), 原样上传")
+        return
+    print(f"  [压缩] {part['path'].name} {_mb(original)} -> {_mb(len(data))} ({used})")
+    part.update(data=data, filename=filename, mime=mime)
+
+
+def build_multipart_body(payload, images, mask, auto_compress=True,
+                         compress_format=COMPRESS_FORMAT_AUTO):
+    parts = [_read_upload_part("image", path) for path in images]
+    if mask:
+        parts.append(_read_upload_part("mask", mask))
+    if auto_compress:
+        # 蒙版必须保留 PNG 透明通道, 永远不压缩。
+        compressible = [part for part in parts if part["field"] != "mask"]
+        bundle_before = sum(len(part["data"]) for part in parts)
+        for part in compressible:
+            if len(part["data"]) > AUTO_COMPRESS_BYTES:
+                _compress_part(part, compress_format)
+        bundle_after = sum(len(part["data"]) for part in parts)
+        if bundle_after > AUTO_COMPRESS_BUNDLE_BYTES:
+            for part in compressible:
+                if not part["compressed"]:
+                    _compress_part(part, compress_format)
+            print(
+                f"  [压缩] 请求体合计 {_mb(bundle_before)} -> "
+                f"{_mb(sum(len(part['data']) for part in parts))}"
+                f" (超过 {_mb(AUTO_COMPRESS_BUNDLE_BYTES)}, 全部压缩)"
+            )
+
     boundary = f"----ThetaIO{uuid.uuid4().hex}"
     chunks = []
     for name, value in payload.items():
@@ -192,17 +258,12 @@ def build_multipart_body(payload, images, mask, auto_compress=True):
             str(value).encode(),
             b"\r\n",
         ])
-
-    files = [("image", path) for path in images]
-    if mask:
-        files.append(("mask", mask))
-    for name, path in files:
-        data, filename, mime_type = _read_reference_image(path, auto_compress=auto_compress)
+    for part in parts:
         chunks.extend([
             f"--{boundary}\r\n".encode(),
-            f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'.encode(),
-            f"Content-Type: {mime_type}\r\n\r\n".encode(),
-            data,
+            f'Content-Disposition: form-data; name="{part["field"]}"; filename="{part["filename"]}"\r\n'.encode(),
+            f"Content-Type: {part['mime']}\r\n\r\n".encode(),
+            part["data"],
             b"\r\n",
         ])
     chunks.append(f"--{boundary}--\r\n".encode())
@@ -222,24 +283,23 @@ def build_payload(model_id, prompt, size, quality, n, response_format):
     return payload
 
 
-def should_use_async(mode, images, mask, n, size, auto_compress=True):
-    """auto 模式: 参考图多、请求体大、多张输出或 4K 时改走异步,其余走同步。"""
-    if mode == MODE_SYNC:
-        return False
-    if mode == MODE_ASYNC:
-        return True
-    # auto: 同步优先。异步链路(提交后轮询)会忽略提示词里的宽高比、固定返回方图,
-    # 而同步链路会按提示词出竖版;只有同步超时/请求体过大时才降级异步。
-    if n and n > 1:
-        return True
-    return False
+def resolve_request_mode(mode: str) -> str:
+    """中转站的异步生图接口当前已关闭: auto / sync 都走同步, 只有显式 async 才走异步。
+
+    异步链路要把图片从外网拉回来、写入存储桶, 再把链接作为响应返回,
+    存储桶带宽和维护成本扛不住, 所以中转站把这条链路停了。默认同步。
+    """
+    return MODE_ASYNC if mode == MODE_ASYNC else MODE_SYNC
 
 
-def build_request_once(base_url, api_key, payload, images, mask, endpoint_path, auto_compress=True):
+def build_request_once(base_url, api_key, payload, images, mask, endpoint_path,
+                       auto_compress=True, compress_format=COMPRESS_FORMAT_AUTO):
     """构造一次 POST 请求; images 非空时走 multipart 编辑,否则走 JSON 生成。"""
     url = f"{base_url}{endpoint_path}"
     if images:
-        body, content_type = build_multipart_body(payload, images, mask, auto_compress=auto_compress)
+        body, content_type = build_multipart_body(
+            payload, images, mask, auto_compress=auto_compress, compress_format=compress_format
+        )
     else:
         body = json.dumps(payload).encode("utf-8")
         content_type = "application/json"
@@ -270,16 +330,27 @@ def _http_json(request, timeout):
         raise RuntimeError(f"ThetaIO 连接失败: {error.reason}") from error
 
 
-def request_image_sync(base_url, api_key, payload, images, mask, auto_compress=True):
+def request_image_sync(base_url, api_key, payload, images, mask, auto_compress=True,
+                       compress_format=COMPRESS_FORMAT_AUTO):
     endpoint_path = "/images/edits" if images else "/images/generations"
-    request = build_request_once(base_url, api_key, payload, images, mask, endpoint_path, auto_compress=auto_compress)
+    request = build_request_once(
+        base_url, api_key, payload, images, mask, endpoint_path,
+        auto_compress=auto_compress, compress_format=compress_format,
+    )
     return _http_json(request, DEFAULT_TIMEOUT_SECONDS)
 
 
-def request_image_async(base_url, api_key, payload, images, mask, auto_compress=True):
-    """提交异步任务并轮询到完成,返回与同步接口同形的结果 (含 data[].url)。"""
+def request_image_async(base_url, api_key, payload, images, mask, auto_compress=True,
+                        compress_format=COMPRESS_FORMAT_AUTO):
+    """提交异步任务并轮询到完成,返回与同步接口同形的结果 (含 data[].url)。
+
+    注意: 中转站当前已关闭异步链路, 这里只在接口重新开放后才用得上。
+    """
     submit_path = "/images/edits/async" if images else "/images/generations/async"
-    request = build_request_once(base_url, api_key, payload, images, mask, submit_path, auto_compress=auto_compress)
+    request = build_request_once(
+        base_url, api_key, payload, images, mask, submit_path,
+        auto_compress=auto_compress, compress_format=compress_format,
+    )
     submitted = _http_json(request, DEFAULT_TIMEOUT_SECONDS)
 
     task_id = submitted.get("task_id") or submitted.get("id")
@@ -315,56 +386,59 @@ def request_image_async(base_url, api_key, payload, images, mask, auto_compress=
 
 
 def request_image(prompt, model, size, quality, n, response_format, images, mask,
-                  config_path, mode=DEFAULT_MODE, verbose=True, auto_compress=True):
+                  config_path, mode=DEFAULT_MODE, verbose=True, auto_compress=True,
+                  compress_format=COMPRESS_FORMAT_AUTO):
     base_url, api_key, config_model = load_runtime_config(config_path)
     model_id = model or config_model
     if not model_id:
         raise RuntimeError("未指定模型; 请通过 --model 或配置中的 model 提供")
 
     payload = build_payload(model_id, prompt, size, quality, n, response_format)
-    use_async = should_use_async(mode, images, mask, n, size, auto_compress=auto_compress)
+    use_async = resolve_request_mode(mode) == MODE_ASYNC
     if verbose:
         print(f"请求方式: {'异步 (提交后轮询)' if use_async else '同步'}")
     if use_async:
-        return request_image_async(base_url, api_key, payload, images, mask, auto_compress=auto_compress), model_id
-    try:
-        return request_image_sync(base_url, api_key, payload, images, mask, auto_compress=auto_compress), model_id
-    except (RuntimeError, TimeoutError) as exc:
-        message = str(exc)
-        timeout_like = (
-            isinstance(exc, TimeoutError)
-            or "连接失败" in message
-            or "timed out" in message.lower()
-            or "超时" in message
-            or "HTTP 413" in message
-        )
-        if mode != MODE_AUTO or not timeout_like:
-            raise
-        if verbose:
-            print("同步请求超时/过大，自动降级异步重试")
-        return request_image_async(base_url, api_key, payload, images, mask, auto_compress=auto_compress), model_id
+        try:
+            return request_image_async(
+                base_url, api_key, payload, images, mask,
+                auto_compress=auto_compress, compress_format=compress_format,
+            ), model_id
+        except RuntimeError as exc:
+            raise RuntimeError(
+                f"{exc}\n提示: 中转站异步生图接口当前已关闭, 请改用默认的 --mode sync"
+            ) from exc
+    return request_image_sync(
+        base_url, api_key, payload, images, mask,
+        auto_compress=auto_compress, compress_format=compress_format,
+    ), model_id
 
 
 def save_result(result, output, response_format):
+    """保存响应里的全部图片; 第 2 张起用 -2、-3 后缀,避免 --n 多张时白花钱只落一张。"""
     data = result.get("data") or []
     if not data:
         raise RuntimeError("ThetaIO 未返回图片数据")
-    first = data[0]
     output_path = pathlib.Path(output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    if response_format == "b64_json" and first.get("b64_json"):
-        output_path.write_bytes(base64.b64decode(first["b64_json"]))
-    elif first.get("url"):
-        try:
-            with urllib.request.urlopen(first["url"], timeout=DEFAULT_TIMEOUT_SECONDS) as response:
-                output_path.write_bytes(response.read())
-        except urllib.error.URLError as error:
-            raise RuntimeError(f"图片下载失败: {error.reason}") from error
-    else:
-        raw_path = output_path.with_suffix(output_path.suffix + ".json")
-        raw_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-        raise RuntimeError(f"无法识别的图片响应; 原始响应已保存到 {raw_path}")
-    return output_path
+    saved: list[pathlib.Path] = []
+    for index, item in enumerate(data):
+        target = output_path if index == 0 else output_path.with_name(
+            f"{output_path.stem}-{index + 1}{output_path.suffix}"
+        )
+        if response_format == "b64_json" and item.get("b64_json"):
+            target.write_bytes(base64.b64decode(item["b64_json"]))
+        elif item.get("url"):
+            try:
+                with urllib.request.urlopen(item["url"], timeout=DEFAULT_TIMEOUT_SECONDS) as response:
+                    target.write_bytes(response.read())
+            except urllib.error.URLError as error:
+                raise RuntimeError(f"图片下载失败: {error.reason}") from error
+        else:
+            raw_path = target.with_suffix(target.suffix + ".json")
+            raw_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+            raise RuntimeError(f"无法识别的图片响应; 原始响应已保存到 {raw_path}")
+        saved.append(target)
+    return saved
 
 
 def generate_image(
@@ -380,12 +454,14 @@ def generate_image(
     config_path: str | None = None,
     mode: str = DEFAULT_MODE,
     auto_compress: bool = True,
+    compress_format: str = COMPRESS_FORMAT_AUTO,
     verbose: bool = True,
 ) -> pathlib.Path:
-    """生成或编辑图片并返回输出路径,供脚本和批量任务复用。
+    """生成或编辑图片并返回第一张的输出路径,供脚本和批量任务复用。
 
-    auto_compress=True 时, 超过阈值的参考图会在上传前自动转成 JPEG(保留原分辨率),
-    显著缩小请求体, 避免并发时把网关内存打爆。
+    auto_compress=True 时, 单张 > 2MB 或整个请求体 > 3MB 的参考图会在上传前
+    重编码为体积更小的格式(保留原分辨率), 显著缩小请求体, 避免并发时把网关内存打爆。
+    --n 多张时第 2 张起按 -2、-3 后缀落盘, 返回值仍是第一张。
     """
     prompt_text = prompt.strip()
     if not prompt_text:
@@ -409,11 +485,13 @@ def generate_image(
     result, model_id = request_image(
         prompt_text, model, size, quality, n, response_format, image_paths, mask,
         config_path, mode=mode, verbose=verbose, auto_compress=auto_compress,
+        compress_format=compress_format,
     )
-    output_path = save_result(result, output, response_format)
+    saved = save_result(result, output, response_format)
     if verbose:
-        print(f"成功: {output_path} (model={model_id}, size={normalize_size(size)})")
-    return output_path
+        for path in saved:
+            print(f"成功: {path} (model={model_id}, size={normalize_size(size)})")
+    return saved[0]
 
 
 def parse_args() -> argparse.Namespace:
@@ -423,18 +501,28 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--image", action="append", help="参考图路径; 可重复传入,传入后走图生图")
     parser.add_argument("--mask", help="可选透明 PNG 蒙版,用于局部编辑")
     parser.add_argument("--model", help=f"模型,默认 {DEFAULT_MODEL}; ThetaIO 支持 gpt-image-2 与 gpt-image-2.5,其他兼容服务商可传对应模型名")
-    parser.add_argument("--size", default=DEFAULT_SIZE, help="尺寸: 1K、2K、4K,默认 2K")
+    parser.add_argument(
+        "--size", default=DEFAULT_SIZE,
+        help="像素尺寸 宽x高, 如 2048x2048(默认)、1536x2048(3:4 竖版); 不支持 1K/2K/4K",
+    )
     parser.add_argument("--quality", help="可选质量参数,透传给网关")
     parser.add_argument("--n", type=int, default=1, help="生成数量,默认 1")
     parser.add_argument("--response-format", choices=("url", "b64_json"), default="b64_json")
     parser.add_argument("--config", help="可选 scripts/config.local 路径")
     parser.add_argument(
         "--mode", choices=SUPPORTED_MODES, default=DEFAULT_MODE,
-        help="请求方式: auto(默认,按请求大小自动选)、sync(同步等待)、async(异步提交后轮询)",
+        help="请求方式: sync(默认, 当前唯一可用)、auto(等同 sync)、async(中转站已关闭, 仅在重新开放后使用)",
     )
     parser.add_argument(
         "--no-compress", action="store_true",
-        help=f"关闭上传前自动压缩(默认开启): 超过 {AUTO_COMPRESS_BYTES // 1048576}MB 的参考图会转为 JPEG q{AUTO_COMPRESS_QUALITY} 再上传",
+        help=(
+            f"关闭上传前自动压缩(默认开启): 单张 > {AUTO_COMPRESS_BYTES // 1048576}MB "
+            f"或请求体 > {AUTO_COMPRESS_BUNDLE_BYTES // 1048576}MB 时重编码为更小格式"
+        ),
+    )
+    parser.add_argument(
+        "--compress-format", choices=COMPRESS_FORMATS, default=COMPRESS_FORMAT_AUTO,
+        help="压缩格式: auto(默认, 无损 WebP 与 JPEG 取小者)、webp、jpeg",
     )
     parser.add_argument("--quiet", action="store_true", help="减少日志输出")
     return parser.parse_args()
@@ -457,6 +545,7 @@ def main() -> int:
                 config_path=args.config,
                 mode=args.mode,
                 auto_compress=not args.no_compress,
+                compress_format=args.compress_format,
                 verbose=not args.quiet,
             )
         else:
@@ -464,6 +553,7 @@ def main() -> int:
                 args.prompt, args.model, args.size, args.quality, args.n,
                 args.response_format, args.image, args.mask, args.config,
                 mode=args.mode, verbose=not args.quiet, auto_compress=not args.no_compress,
+                compress_format=args.compress_format,
             )
             urls = [item["url"] for item in result.get("data", []) if item.get("url")]
             if urls:

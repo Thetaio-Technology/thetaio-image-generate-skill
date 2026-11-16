@@ -280,7 +280,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--config", help="可选 scripts/config.local 路径")
     parser.add_argument(
         "--mode", choices=SUPPORTED_MODES, default=DEFAULT_MODE,
-        help="请求方式: auto(默认,按请求大小自动选)、sync(同步等待)、async(异步提交后轮询)",
+        help="请求方式: sync(默认, 当前唯一可用)、auto(等同 sync)、async(中转站已关闭, 仅在重新开放后使用)",
     )
     parser.add_argument(
         "--no-compress", action="store_true",
@@ -293,6 +293,11 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     try:
+        if args.workers > 20:
+            print(
+                f"提示: --workers {args.workers} 超过同步链路建议值 20; "
+                "带参考图建议 5~10, 纯文字建议 10~20, 超过硬上限会超时且挤占他人带宽。"
+            )
         tasks_file = Path(args.batch).expanduser().resolve()
         if not tasks_file.exists():
             raise RuntimeError(f"tasks.json 不存在: {tasks_file}")
