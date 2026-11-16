@@ -39,12 +39,12 @@ python -m pip install Pillow
 
 ## 模型配置
 
-默认通过 ThetaIO 网关调用,常用模型:
+默认通过 ThetaIO 网关调用,可用模型:
 
-- `gpt-image-2`(默认)
-- `gpt-image-2.5`
+- `gpt-image-2`(默认,网关会映射到 `gpt-image-2.6-flare`)
+- `gpt-image-2.6` 全系列
 
-网关可能把模型 ID 映射到实际后端(传 `gpt-image-2` 时日志可能显示 `gpt-image-2.6-flare`)。以回显为准,不要当成错误,也不要自行改成回显的模型名。
+传 `gpt-image-2` 时日志显示的是映射后的 `gpt-image-2.6-flare`: 以回显为准,不要当成错误,也不要自行改成回显的模型名。
 
 不要静默替换为其他模型 ID。显式配置示例:
 
@@ -188,7 +188,7 @@ python <技能目录>/scripts/compress_image.py \
 可选字段:
 
 - `size`: 像素 `宽x高`,默认 `2048x2048`; 不支持 `1K`/`2K`/`4K`
-- `model`: 可选,默认 `gpt-image-2`;可用 `gpt-image-2`、`gpt-image-2.5`,或自带服务商对应的模型名
+- `model`: 可选,默认 `gpt-image-2`;可用 `gpt-image-2`、`gpt-image-2.6` 全系列,或自带服务商对应的模型名
 - `ref`: 单张参考图路径(旧字段); 存在时走图生图
 - `refs`: 参考图路径数组,单次请求一次携带,**最多 15 张**(ThetaIO 自定义上限,一般 6~8 张足够); 与 `ref` 同时出现时以 `refs` 为准
 - `negative_prompt`: 会追加到提示词末尾,因为多数 OpenAI 兼容图片接口不支持单独的负向参数

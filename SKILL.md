@@ -1,6 +1,6 @@
 ---
 name: thetaio-image-generation
-description: 通过 ThetaIO 网关生成、编辑、批量处理和按需压缩图片。把用户的视觉需求、风格方向、参考图或批量计划转成提示词,再执行内置脚本生成图片。适用于文生图、图生图、局部编辑、批量变体、封面、海报、知识卡、小红书风格图、产品/教程图、参考图风格迁移和按需图片压缩。默认使用 gpt-image-2,支持 gpt-image-2.5; 尺寸必须是像素 宽x高(如 2048x2048、1536x2048),默认 2048x2048,不支持 1K/2K/4K。
+description: 通过 ThetaIO 网关生成、编辑、批量处理和按需压缩图片。把用户的视觉需求、风格方向、参考图或批量计划转成提示词,再执行内置脚本生成图片。适用于文生图、图生图、局部编辑、批量变体、封面、海报、知识卡、小红书风格图、产品/教程图、参考图风格迁移和按需图片压缩。默认使用 gpt-image-2,支持 gpt-image-2.6 全系列; 尺寸必须是像素 宽x高(如 2048x2048、1536x2048),默认 2048x2048,不支持 1K/2K/4K。
 compatibility: Requires Python 3, network access, and THETAIO_API_KEY. Default endpoint: https://api.thetaio.tech/v1. 压缩功能需要 Pillow。
 ---
 
@@ -171,7 +171,7 @@ THETAIO_BASE_URL      可选,默认 https://api.thetaio.tech/v1
 THETAIO_MODEL         可选,默认 gpt-image-2
 ```
 
-默认模型为 `gpt-image-2`,ThetaIO 也支持 `gpt-image-2.5`。不要静默替换用户指定的模型 ID。用户若自带其他 OpenAI Images 兼容服务商,按其提供的 `base_url` 和模型名配置即可。网关可能把模型 ID 映射到实际后端(传 `gpt-image-2` 时日志可能显示 `gpt-image-2.6-flare`),以回显为准,不要当成错误,也不要自行改成回显的模型名。
+默认模型为 `gpt-image-2`,ThetaIO 支持 `gpt-image-2.6` 全系列模型。不要静默替换用户指定的模型 ID。用户若自带其他 OpenAI Images 兼容服务商,按其提供的 `base_url` 和模型名配置即可。网关可能把模型 ID 映射到实际后端(传 `gpt-image-2` 时日志可能显示 `gpt-image-2.6-flare`),以回显为准,不要当成错误,也不要自行改成回显的模型名。
 
 尺寸通过 `--size` 指定,**网关只接受像素尺寸 `宽x高`**,默认 `2048x2048`。传 `1K`/`2K`/`4K` 会直接被拒绝(网关返回 400 `图片尺寸无效`),不要再用这种写法。
 
@@ -359,7 +359,7 @@ python <技能目录>/scripts/compress_image.py \
 ```text
 图片已生成
 模式: <单张/参考图/局部编辑/批量/仅规划>
-模型: <gpt-image-2/gpt-image-2.5>
+模型: <gpt-image-2 / gpt-image-2.6 系列>
 尺寸: <宽x高,如 2048x2048>
 画幅: <比例>
 风格: <风格>
