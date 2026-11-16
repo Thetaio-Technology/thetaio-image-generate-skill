@@ -18,7 +18,7 @@
 - **同步并发**：纯文字生图并发上限约 100，带参考图约 30~50；日常建议 20 以内最稳。
 - **按需压缩**：用户明确要求时，用内置脚本输出 WebP/JPEG/PNG 轻量图。
 - **像素尺寸**：`--size` 填 `宽x高`（如 `2048x2048`、竖版 `1536x2048`），**画幅由尺寸决定**。
-- **多模型**：默认 `gpt-image-2`（网关映射到 `gpt-image-2.6-flare`），支持 `gpt-image-2.6` 全系列。
+- **多模型**：默认 `gpt-image-2`（网关映射到 `gpt-image-2.6-flare`），可用模型以 `--list-models` 查询结果为准。
 - **中文可用**：文档、CLI 帮助和错误提示都面向中文用户。
 
 ## 生图 Demo
@@ -106,7 +106,17 @@ export THETAIO_BASE_URL="https://api.thetaio.tech/v1"   # 可选
 export THETAIO_MODEL="gpt-image-2"                     # 可选
 ```
 
-### 3. 生成图片
+### 3. 确认可用模型
+
+生图前先查一次网关当前可用的模型 ID，模型名以列表为准，不要凭记忆写：
+
+```bash
+python scripts/generate_image.py --list-models
+```
+
+当前返回 `gpt-image-2.6` / `gpt-image-2.6-flare` / `gpt-image-2.6-sunburst`。查询不需要 `--prompt`。
+
+### 4. 生成图片
 
 单张文生图：
 

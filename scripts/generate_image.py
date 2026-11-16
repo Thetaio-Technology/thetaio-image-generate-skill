@@ -270,6 +270,19 @@ def build_multipart_body(payload, images, mask, auto_compress=True,
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
+def list_available_models(config_path=None) -> list[str]:
+    """查询网关实际可用的模型列表; 模型名以这里返回的 ID 为准, 不要凭记忆写。"""
+    base_url, api_key, _ = load_runtime_config(config_path)
+    request = urllib.request.Request(
+        f"{base_url}/models",
+        headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+        method="GET",
+    )
+    payload = _http_json(request, 60)
+    items = payload.get("data") if isinstance(payload, dict) else payload
+    return [str(item["id"]) for item in items or [] if isinstance(item, dict) and item.get("id")]
+
+
 def build_payload(model_id, prompt, size, quality, n, response_format):
     payload = {
         "model": model_id,
@@ -496,7 +509,7 @@ def generate_image(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="ThetaIO 通用图片生成脚本")
-    parser.add_argument("--prompt", required=True, help="图片提示词")
+    parser.add_argument("--prompt", help="图片提示词; 传 --list-models 时可省略")
     parser.add_argument("--output", help="输出图片路径; 不传时打印返回的图片 URL")
     parser.add_argument("--image", action="append", help="参考图路径; 可重复传入,传入后走图生图")
     parser.add_argument("--mask", help="可选透明 PNG 蒙版,用于局部编辑")
@@ -524,6 +537,10 @@ def parse_args() -> argparse.Namespace:
         "--compress-format", choices=COMPRESS_FORMATS, default=COMPRESS_FORMAT_AUTO,
         help="压缩格式: auto(默认, 无损 WebP 与 JPEG 取小者)、webp、jpeg",
     )
+    parser.add_argument(
+        "--list-models", action="store_true",
+        help="只查询网关当前可用的模型 ID, 不生成图片; 生图前先跑一次确认模型名",
+    )
     parser.add_argument("--quiet", action="store_true", help="减少日志输出")
     return parser.parse_args()
 
@@ -531,6 +548,14 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     try:
+        if args.list_models:
+            models = list_available_models(args.config)
+            if not models:
+                raise RuntimeError("网关没有返回任何可用模型")
+            print("\n".join(models))
+            return 0
+        if not args.prompt:
+            raise RuntimeError("缺少 --prompt; 只想看可用模型请用 --list-models")
         if args.output:
             generate_image(
                 prompt=args.prompt,

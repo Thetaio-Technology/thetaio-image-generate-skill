@@ -39,12 +39,19 @@ python -m pip install Pillow
 
 ## 模型配置
 
-默认通过 ThetaIO 网关调用,可用模型:
+默认通过 ThetaIO 网关调用,可用模型以网关列表为准:
 
-- `gpt-image-2`(默认,网关会映射到 `gpt-image-2.6-flare`)
-- `gpt-image-2.6` 全系列
+```bash
+python <技能目录>/scripts/generate_image.py --list-models
+```
 
-传 `gpt-image-2` 时日志显示的是映射后的 `gpt-image-2.6-flare`: 以回显为准,不要当成错误,也不要自行改成回显的模型名。
+实测返回(`gpt-image-2.6` 全系列):
+
+- `gpt-image-2.6`
+- `gpt-image-2.6-flare`
+- `gpt-image-2.6-sunburst`
+
+默认 `gpt-image-2` 是别名,网关会映射到 `gpt-image-2.6-flare`;日志显示映射后的名字属正常,不要当成错误,也不要自行改成回显的模型名。
 
 不要静默替换为其他模型 ID。显式配置示例:
 
