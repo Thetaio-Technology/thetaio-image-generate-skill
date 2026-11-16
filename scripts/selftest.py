@@ -36,7 +36,7 @@ def make_padded_jpeg(path: pathlib.Path, total_bytes: int) -> bytes:
 
 def body_of(images, mask=None, **kwargs):
     body, content_type = g.build_multipart_body(
-        {"model": "gpt-image-2", "prompt": "x"}, images, mask, **kwargs
+        {"model": g.DEFAULT_MODEL, "prompt": "x"}, images, mask, **kwargs
     )
     assert "multipart/form-data" in content_type
     return body
@@ -77,6 +77,7 @@ def main() -> int:
         assert g.resolve_request_mode("auto") == g.MODE_SYNC, "auto 已等同 sync"
         assert g.resolve_request_mode("async") == g.MODE_ASYNC
         assert g.DEFAULT_MODE == g.MODE_SYNC, "默认必须是同步"
+        assert g.DEFAULT_MODEL == "gpt-image-2.6-flare", "默认模型必须是网关列表里的真实 ID"
 
         # 网关只接受像素尺寸, 1K/2K/4K 必须直接拒绝, 别静默映射成方图
         assert g.normalize_size("2048x2048") == "2048x2048"

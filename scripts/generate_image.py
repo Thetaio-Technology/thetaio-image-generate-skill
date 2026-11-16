@@ -26,7 +26,7 @@ import uuid
 
 
 DEFAULT_BASE_URL = "https://api.thetaio.tech/v1"
-DEFAULT_MODEL = "gpt-image-2"
+DEFAULT_MODEL = "gpt-image-2.6-flare"
 DEFAULT_SIZE = "2048x2048"
 NO_API_KEY_MARKER = "[NO_API_KEY]"
 DEFAULT_TIMEOUT_SECONDS = 180
@@ -513,7 +513,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", help="输出图片路径; 不传时打印返回的图片 URL")
     parser.add_argument("--image", action="append", help="参考图路径; 可重复传入,传入后走图生图")
     parser.add_argument("--mask", help="可选透明 PNG 蒙版,用于局部编辑")
-    parser.add_argument("--model", help=f"模型,默认 {DEFAULT_MODEL}; ThetaIO 支持 gpt-image-2.6 全系列,其他兼容服务商可传对应模型名")
+    parser.add_argument("--model", help=f"模型,默认 {DEFAULT_MODEL}(网关列表里的 ID); 其他兼容服务商可传对应模型名")
     parser.add_argument(
         "--size", default=DEFAULT_SIZE,
         help="像素尺寸 宽x高, 如 2048x2048(默认)、1536x2048(3:4 竖版); 不支持 1K/2K/4K",

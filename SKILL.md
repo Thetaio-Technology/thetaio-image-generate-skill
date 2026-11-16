@@ -1,6 +1,6 @@
 ---
 name: thetaio-image-generation
-description: 通过 ThetaIO 网关生成、编辑、批量处理和按需压缩图片。把用户的视觉需求、风格方向、参考图或批量计划转成提示词,再执行内置脚本生成图片。适用于文生图、图生图、局部编辑、批量变体、封面、海报、知识卡、小红书风格图、产品/教程图、参考图风格迁移和按需图片压缩。默认使用 gpt-image-2,支持 gpt-image-2.6 全系列; 尺寸必须是像素 宽x高(如 2048x2048、1536x2048),默认 2048x2048,不支持 1K/2K/4K。
+description: 通过 ThetaIO 网关生成、编辑、批量处理和按需压缩图片。把用户的视觉需求、风格方向、参考图或批量计划转成提示词,再执行内置脚本生成图片。适用于文生图、图生图、局部编辑、批量变体、封面、海报、知识卡、小红书风格图、产品/教程图、参考图风格迁移和按需图片压缩。默认使用 gpt-image-2.6-flare(网关列表里的真实 ID),支持 gpt-image-2.6 全系列; 尺寸必须是像素 宽x高(如 2048x2048、1536x2048),默认 2048x2048,不支持 1K/2K/4K。
 compatibility: Requires Python 3, network access, and THETAIO_API_KEY. Default endpoint: https://api.thetaio.tech/v1. 压缩功能需要 Pillow。
 ---
 
@@ -160,7 +160,7 @@ python <技能目录>/scripts/setup.py
 2. 兼容变量: IMAGE_BASE_URL / IMAGE_API_KEY / IMAGE_MODEL / OPENAI_API_KEY
 3. scripts/config.local
 4. scripts/config
-5. 默认值: https://api.thetaio.tech/v1, gpt-image-2
+5. 默认值: https://api.thetaio.tech/v1, gpt-image-2.6-flare
 ```
 
 环境变量写法:
@@ -168,10 +168,10 @@ python <技能目录>/scripts/setup.py
 ```text
 THETAIO_API_KEY       必填
 THETAIO_BASE_URL      可选,默认 https://api.thetaio.tech/v1
-THETAIO_MODEL         可选,默认 gpt-image-2
+THETAIO_MODEL         可选,默认 gpt-image-2.6-flare
 ```
 
-默认模型为 `gpt-image-2`(网关会映射到 `gpt-image-2.6-flare`)。**每个会话生图前先跑 `--list-models` 查一次当前可用 ID,以列表为准**;用户指定模型时用列表里的 ID 原样填写,不要静默替换。用户若自带其他 OpenAI Images 兼容服务商,按其提供的 `base_url` 和模型名配置即可。日志里显示映射后的模型名属正常,不要当成错误。
+默认模型为 `gpt-image-2.6-flare`,就是网关列表里的真实 ID; 老的 `gpt-image-2` 是别名,仍可用,网关会映射到 `gpt-image-2.6-flare`。**每个会话生图前先跑 `--list-models` 查一次当前可用 ID,以列表为准**;用户指定模型时用列表里的 ID 原样填写,不要静默替换。用户若自带其他 OpenAI Images 兼容服务商,按其提供的 `base_url` 和模型名配置即可。日志里显示映射后的模型名属正常,不要当成错误。
 
 尺寸通过 `--size` 指定,**网关只接受像素尺寸 `宽x高`**,默认 `2048x2048`。传 `1K`/`2K`/`4K` 会直接被拒绝(网关返回 400 `图片尺寸无效`),不要再用这种写法。
 
@@ -197,7 +197,7 @@ python -m pip install Pillow
 
 ## 工作流
 
-生图前先确认模型: 每个会话第一次生图前运行 `python <技能目录>/scripts/generate_image.py --list-models`,**模型名以返回的 ID 为准,不要凭记忆写**;如果查询失败,用默认 `gpt-image-2` 继续,并在完成报告里说明没有确认到列表。
+生图前先确认模型: 每个会话第一次生图前运行 `python <技能目录>/scripts/generate_image.py --list-models`,**模型名以返回的 ID 为准,不要凭记忆写**;如果查询失败,用默认 `gpt-image-2.6-flare` 继续,并在完成报告里说明没有确认到列表。
 
 1. 读取用户需求和输入文件。
 2. 判断执行模式和输出目录。未指定目录时,默认创建 `<工作目录>/image-output/`。
@@ -311,7 +311,7 @@ python <技能目录>/scripts/compress_image.py \
     "prompt_file": "prompts/01.md",
     "output": "raw/01.png",
     "size": "2048x2048",
-    "model": "gpt-image-2"
+    "model": "gpt-image-2.6-flare"
   },
   {
     "prompt_file": "prompts/02.md",
@@ -345,7 +345,7 @@ python <技能目录>/scripts/compress_image.py \
 - 小红书图必须读取 `references/xiaohongshu-styles.md`,并明确画幅、安全区、版式密度、字体层级和装饰策略。
 - **上传参考图前自动做体积判断**: 单张 > 2MB,或压完后请求体仍 > 3MB 时,参考图重编码为体积更小的格式(无损 WebP / JPEG,保留原分辨率)。这是并发稳定性要求,默认开启;只有用户明确要求原样上传时才用 `--no-compress`。
 - **蒙版永不压缩**: 局部编辑的 `--mask` 必须保留 PNG 透明通道,原样上传。
-- **模型名以网关列表为准**: 每个会话第一次生图前运行 `--list-models`; 列表里的 ID 可直接传给 `--model`,不要凭记忆写模型名; 列表查询失败时用默认 `gpt-image-2` 继续并说明。
+- **模型名以网关列表为准**: 每个会话第一次生图前运行 `--list-models`; 列表里的 ID 可直接传给 `--model`,不要凭记忆写模型名; 列表查询失败时用默认 `gpt-image-2.6-flare` 继续并说明。
 - **只用同步**: 中转站异步接口已关闭,不要传 `--mode async`; 用户坚持要异步时按上面的话术解释并劝回同步,不要自行重试或改用异步接口。
 - **并发不要超过 20**: 纯文字生图硬上限约 100,带参考图约 30~50; 超过会超时并挤占他人带宽。批量 `--workers` 一般 2~8。
 - 默认不要自动压缩**输出图**。只有用户明确要求压缩、发布包、上传前处理或转格式时,才执行 `scripts/compress_image.py`。
@@ -362,7 +362,7 @@ python <技能目录>/scripts/compress_image.py \
 ```text
 图片已生成
 模式: <单张/参考图/局部编辑/批量/仅规划>
-模型: <gpt-image-2 / gpt-image-2.6 系列>
+模型: <网关列表里的 ID,如 gpt-image-2.6-flare>
 尺寸: <宽x高,如 2048x2048>
 画幅: <比例>
 风格: <风格>

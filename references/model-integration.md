@@ -20,7 +20,7 @@ python <技能目录>/scripts/setup.py \
 2. 兼容变量: `IMAGE_BASE_URL`、`IMAGE_API_KEY`、`IMAGE_MODEL`、`OPENAI_API_KEY`
 3. `scripts/config.local`(由安装脚本生成)
 4. `scripts/config`
-5. 默认值: `base_url=https://api.thetaio.tech/v1`, `model=gpt-image-2`
+5. 默认值: `base_url=https://api.thetaio.tech/v1`, `model=gpt-image-2.6-flare`
 
 不要把真实密钥写进 `SKILL.md` 或参考文件。需要手动配置时,复制 `scripts/config.example` 为 `scripts/config.local`。
 
@@ -51,14 +51,14 @@ python <技能目录>/scripts/generate_image.py --list-models
 - `gpt-image-2.6-flare`
 - `gpt-image-2.6-sunburst`
 
-默认 `gpt-image-2` 是别名,网关会映射到 `gpt-image-2.6-flare`;日志显示映射后的名字属正常,不要当成错误,也不要自行改成回显的模型名。
+默认模型是 `gpt-image-2.6-flare`。老的 `gpt-image-2` 是别名,仍可用(网关映射到 `gpt-image-2.6-flare`);日志里出现映射后的名字属正常,不要当成错误。
 
 不要静默替换为其他模型 ID。显式配置示例:
 
 ```bash
 export THETAIO_API_KEY="你的密钥"
 export THETAIO_BASE_URL="https://api.thetaio.tech/v1"
-export THETAIO_MODEL="gpt-image-2"
+export THETAIO_MODEL="gpt-image-2.6-flare"
 ```
 
 用户若自带其他 OpenAI Images 兼容服务商,把 `base_url` 和 `model` 换成对方的即可;只要接口支持 `/images/generations`,本技能可直接调用。不要主动替用户切换服务商。
@@ -195,7 +195,7 @@ python <技能目录>/scripts/compress_image.py \
 可选字段:
 
 - `size`: 像素 `宽x高`,默认 `2048x2048`; 不支持 `1K`/`2K`/`4K`
-- `model`: 可选,默认 `gpt-image-2`;可用 `gpt-image-2`、`gpt-image-2.6` 全系列,或自带服务商对应的模型名
+- `model`: 可选,默认 `gpt-image-2.6-flare`;用 `--list-models` 查到的 ID,或自带服务商对应的模型名
 - `ref`: 单张参考图路径(旧字段); 存在时走图生图
 - `refs`: 参考图路径数组,单次请求一次携带,**最多 15 张**(ThetaIO 自定义上限,一般 6~8 张足够); 与 `ref` 同时出现时以 `refs` 为准
 - `negative_prompt`: 会追加到提示词末尾,因为多数 OpenAI 兼容图片接口不支持单独的负向参数

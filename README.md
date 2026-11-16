@@ -18,12 +18,12 @@
 - **同步并发**：纯文字生图并发上限约 100，带参考图约 30~50；日常建议 20 以内最稳。
 - **按需压缩**：用户明确要求时，用内置脚本输出 WebP/JPEG/PNG 轻量图。
 - **像素尺寸**：`--size` 填 `宽x高`（如 `2048x2048`、竖版 `1536x2048`），**画幅由尺寸决定**。
-- **多模型**：默认 `gpt-image-2`（网关映射到 `gpt-image-2.6-flare`），可用模型以 `--list-models` 查询结果为准。
+- **多模型**：默认 `gpt-image-2.6-flare`，可用模型以 `--list-models` 查询结果为准。
 - **中文可用**：文档、CLI 帮助和错误提示都面向中文用户。
 
 ## 生图 Demo
 
-以下均为本技能调用 `gpt-image-2` 生成：
+以下均为本技能调用 ThetaIO 生图生成：
 
 <table>
   <tr>
@@ -103,7 +103,7 @@ python scripts/setup.py
 ```bash
 export THETAIO_API_KEY="你的密钥"
 export THETAIO_BASE_URL="https://api.thetaio.tech/v1"   # 可选
-export THETAIO_MODEL="gpt-image-2"                     # 可选
+export THETAIO_MODEL="gpt-image-2.6-flare"                    # 可选
 ```
 
 ### 3. 确认可用模型
@@ -219,7 +219,7 @@ python scripts/compress_image.py \
 2. 兼容变量：`IMAGE_BASE_URL` / `IMAGE_API_KEY` / `IMAGE_MODEL` / `OPENAI_API_KEY`
 3. `scripts/config.local`
 4. `scripts/config`
-5. 默认值：`https://api.thetaio.tech/v1`，`gpt-image-2`
+5. 默认值：`https://api.thetaio.tech/v1`，`gpt-image-2.6-flare`
 
 ## 安全说明
 
@@ -232,7 +232,7 @@ python scripts/compress_image.py \
 
 - 默认走**同步**请求：中转站的异步生图接口已关闭，`--mode async` 会失败。
 - 并发建议控制在 20 以内；纯文字生图硬上限约 100，带参考图约 30~50。
-- 默认模型是 `gpt-image-2`（网关映射到 `gpt-image-2.6-flare`），可用 `gpt-image-2.6` 全系列。
+- 默认模型是 `gpt-image-2.6-flare`，可用 `gpt-image-2.6` 全系列。
 - 尺寸通过 `--size` 指定，网关只接受像素 `宽x高`（不支持 `1K`/`2K`/`4K`）；画幅比例由尺寸决定（3:4 = `1536x2048`，1:1 = `2048x2048`，16:9 = `2048x1152`），提示词里的比例描述要与尺寸一致。
 - 图片内中文建议保持短标题和关键词，长说明放到外部文案。
 

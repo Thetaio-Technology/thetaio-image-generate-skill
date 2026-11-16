@@ -2,4 +2,4 @@
 # 不要把真实 API 密钥提交到技能文件中。
 base_url: https://api.thetaio.tech/v1
 api_key:
-model: gpt-image-2
+model: gpt-image-2.6-flare

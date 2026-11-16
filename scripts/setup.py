@@ -29,7 +29,7 @@ SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 CONFIG_PATH = SCRIPT_DIR / "config.local"
 CONFIG_CANDIDATES = (SCRIPT_DIR / "config.local", SCRIPT_DIR / "config")
 DEFAULT_BASE_URL = "https://api.thetaio.tech/v1"
-DEFAULT_MODEL = "gpt-image-2"
+DEFAULT_MODEL = "gpt-image-2.6-flare"
 
 
 def load_key_value_config(path: pathlib.Path) -> dict[str, str]:
@@ -81,7 +81,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="ThetaIO 图片生成器安装与配置脚本")
     parser.add_argument("--base-url", help=f"ThetaIO 网关地址,默认 {DEFAULT_BASE_URL}")
     parser.add_argument("--api-key", help="ThetaIO API Key")
-    parser.add_argument("--model", help=f"默认模型,默认 {DEFAULT_MODEL}; ThetaIO 支持 gpt-image-2.6 全系列,其他服务商填对应模型名")
+    parser.add_argument("--model", help=f"默认模型,默认 {DEFAULT_MODEL}; ThetaIO 用 gpt-image-2.6 系列,其他服务商填对应模型名")
     parser.add_argument("--force", action="store_true", help="已有配置时强制覆盖")
     return parser.parse_args()
 
@@ -107,7 +107,7 @@ def main() -> int:
         print("首次安装: 请填写 ThetaIO 配置(直接回车使用默认值)。")
         base_url = base_url or prompt_value("ThetaIO API 地址 (base_url)", DEFAULT_BASE_URL)
         api_key = api_key or prompt_value("ThetaIO API Key")
-        model = model or prompt_value("默认模型 (gpt-image-2 / gpt-image-2.6 系列)", DEFAULT_MODEL)
+        model = model or prompt_value("默认模型 (gpt-image-2.6 系列)", DEFAULT_MODEL)
 
     model = model or DEFAULT_MODEL
 
