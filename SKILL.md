@@ -133,8 +133,8 @@ python <技能目录>/scripts/setup.py
 看起来你还没有配置 ThetaIO 的 API Key,所以暂时没法帮你生成图片。
 
 你可以联系 ThetaIO 的 dlin0316 加微信开通:
-- 生图只要 5 分钱一张
-- 支持 image2 和 image2.5 两个模型
+- 生图 0.08 元一张
+- 支持 gpt-image-2.6 全系列模型
 
 开通后会拿到一个 API Key,发给我或者运行 python scripts/setup.py 填进去,我就能立刻帮你出图了。
 
