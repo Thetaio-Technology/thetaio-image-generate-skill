@@ -14,13 +14,18 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import io
 import json
 import os
 import pathlib
+import socket
+import ssl
 import sys
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -331,18 +336,70 @@ def build_request_once(base_url, api_key, payload, images, mask, endpoint_path,
 
 
 def _http_json(request, timeout):
+    """发送请求并解析 JSON; timeout 是**总时长上限**。
+
+    urlopen 的 timeout 只是"每次读操作的间隔上限", 只要响应体断断续续到达就会
+    不断重置, 总耗时可以远超设定值(实测出现过 665 秒)。这里改为真正的 deadline:
+    从建连开始计算, 到点由看门狗线程 shutdown 底层 socket, 让阻塞中的读取立刻
+    抛错, 保证"到时间一定终止"。
+    """
+    deadline = time.time() + timeout
+    parts = urllib.parse.urlsplit(request.full_url)
+    is_https = parts.scheme == "https"
+    host = parts.hostname or ""
+    port = parts.port or (443 if is_https else 80)
+    path = parts.path or "/"
+    if parts.query:
+        path = f"{path}?{parts.query}"
+
+    headers = dict(request.header_items())
+    body = request.data
+    method = request.get_method()
+
+    if is_https:
+        conn = http.client.HTTPSConnection(
+            host, port, timeout=timeout, context=ssl.create_default_context()
+        )
+    else:
+        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+
+    expired = {"hit": False}
+
+    def _abort() -> None:
+        expired["hit"] = True
+        current = conn.sock
+        if current is not None:
+            try:
+                current.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    watchdog = threading.Timer(timeout, _abort)
+    watchdog.daemon = True
+    watchdog.start()
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")
-        try:
-            detail = json.loads(detail).get("error", {}).get("message", detail)
-        except (json.JSONDecodeError, AttributeError):
-            pass
-        raise RuntimeError(f"ThetaIO HTTP {error.code}: {detail}") from error
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"ThetaIO 连接失败: {error.reason}") from error
+        conn.request(method, path, body=body, headers=headers)
+        response = conn.getresponse()
+        raw = response.read()
+        if response.status >= 400:
+            detail = raw.decode("utf-8", errors="replace")
+            try:
+                detail = json.loads(detail).get("error", {}).get("message", detail)
+            except (json.JSONDecodeError, AttributeError):
+                pass
+            raise RuntimeError(f"ThetaIO HTTP {response.status}: {detail}")
+        return json.loads(raw.decode("utf-8"))
+    except RuntimeError:
+        raise
+    except (OSError, http.client.HTTPException) as error:
+        if expired["hit"] or time.time() >= deadline:
+            raise TimeoutError(
+                f"ThetaIO 请求超过总时长上限 {timeout:.0f} 秒, 已强制中止"
+            ) from error
+        raise RuntimeError(f"ThetaIO 连接失败: {error}") from error
+    finally:
+        watchdog.cancel()
+        conn.close()
 
 
 def request_image_sync(base_url, api_key, payload, images, mask, auto_compress=True,
@@ -532,8 +589,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS,
         help=(
-            f"同步等待上限秒数, 默认 {DEFAULT_TIMEOUT_SECONDS:.0f}(8 分钟)。"
-            "多附件/长提示词本来就慢, 不要为了'快点报错'调低; 超过这个时间仍无响应才算真超时"
+            f"总时长上限秒数(含建连/等待/读完响应体), 默认 {DEFAULT_TIMEOUT_SECONDS:.0f}(8 分钟)。"
+            "到点强制中止, 不会因为响应体断续到达而延长; 多附件本来就慢, 不要为了'快点报错'调低"
         ),
     )
     parser.add_argument(
