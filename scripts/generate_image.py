@@ -29,7 +29,9 @@ DEFAULT_BASE_URL = "https://api.thetaio.tech/v1"
 DEFAULT_MODEL = "gpt-image-2.6-flare"
 DEFAULT_SIZE = "2048x2048"
 NO_API_KEY_MARKER = "[NO_API_KEY]"
-DEFAULT_TIMEOUT_SECONDS = 180
+# 同步读超时: 多参考图/长提示词任务实测可达 190s 以上(3 参考图 138s、6 张 93s 起每张
+# +10~15s、并发时更长), 180s 会把还在正常生成的长尾砍掉。默认给 8 分钟。
+DEFAULT_TIMEOUT_SECONDS = 480
 MODE_SYNC = "sync"
 MODE_ASYNC = "async"
 MODE_AUTO = "auto"
@@ -344,13 +346,13 @@ def _http_json(request, timeout):
 
 
 def request_image_sync(base_url, api_key, payload, images, mask, auto_compress=True,
-                       compress_format=COMPRESS_FORMAT_AUTO):
+                       compress_format=COMPRESS_FORMAT_AUTO, timeout=None):
     endpoint_path = "/images/edits" if images else "/images/generations"
     request = build_request_once(
         base_url, api_key, payload, images, mask, endpoint_path,
         auto_compress=auto_compress, compress_format=compress_format,
     )
-    return _http_json(request, DEFAULT_TIMEOUT_SECONDS)
+    return _http_json(request, timeout or DEFAULT_TIMEOUT_SECONDS)
 
 
 def request_image_async(base_url, api_key, payload, images, mask, auto_compress=True,
@@ -400,7 +402,7 @@ def request_image_async(base_url, api_key, payload, images, mask, auto_compress=
 
 def request_image(prompt, model, size, quality, n, response_format, images, mask,
                   config_path, mode=DEFAULT_MODE, verbose=True, auto_compress=True,
-                  compress_format=COMPRESS_FORMAT_AUTO):
+                  compress_format=COMPRESS_FORMAT_AUTO, timeout=None):
     base_url, api_key, config_model = load_runtime_config(config_path)
     model_id = model or config_model
     if not model_id:
@@ -422,7 +424,7 @@ def request_image(prompt, model, size, quality, n, response_format, images, mask
             ) from exc
     return request_image_sync(
         base_url, api_key, payload, images, mask,
-        auto_compress=auto_compress, compress_format=compress_format,
+        auto_compress=auto_compress, compress_format=compress_format, timeout=timeout,
     ), model_id
 
 
@@ -469,6 +471,7 @@ def generate_image(
     auto_compress: bool = True,
     compress_format: str = COMPRESS_FORMAT_AUTO,
     verbose: bool = True,
+    timeout: float | None = None,
 ) -> pathlib.Path:
     """生成或编辑图片并返回第一张的输出路径,供脚本和批量任务复用。
 
@@ -498,7 +501,7 @@ def generate_image(
     result, model_id = request_image(
         prompt_text, model, size, quality, n, response_format, image_paths, mask,
         config_path, mode=mode, verbose=verbose, auto_compress=auto_compress,
-        compress_format=compress_format,
+        compress_format=compress_format, timeout=timeout,
     )
     saved = save_result(result, output, response_format)
     if verbose:
@@ -525,6 +528,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--mode", choices=SUPPORTED_MODES, default=DEFAULT_MODE,
         help="请求方式: sync(默认, 当前唯一可用)、auto(等同 sync)、async(中转站已关闭, 仅在重新开放后使用)",
+    )
+    parser.add_argument(
+        "--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS,
+        help=(
+            f"同步等待上限秒数, 默认 {DEFAULT_TIMEOUT_SECONDS:.0f}(8 分钟)。"
+            "多附件/长提示词本来就慢, 不要为了'快点报错'调低; 超过这个时间仍无响应才算真超时"
+        ),
     )
     parser.add_argument(
         "--no-compress", action="store_true",
@@ -572,13 +582,14 @@ def main() -> int:
                 auto_compress=not args.no_compress,
                 compress_format=args.compress_format,
                 verbose=not args.quiet,
+                timeout=args.timeout,
             )
         else:
             result, model_id = request_image(
                 args.prompt, args.model, args.size, args.quality, args.n,
                 args.response_format, args.image, args.mask, args.config,
                 mode=args.mode, verbose=not args.quiet, auto_compress=not args.no_compress,
-                compress_format=args.compress_format,
+                compress_format=args.compress_format, timeout=args.timeout,
             )
             urls = [item["url"] for item in result.get("data", []) if item.get("url")]
             if urls:
